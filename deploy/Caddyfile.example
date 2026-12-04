@@ -1,0 +1,4 @@
+# Replace the hostname with a domain that points to your server.
+home.example.com {
+    reverse_proxy 127.0.0.1:4173
+}

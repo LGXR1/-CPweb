@@ -1,0 +1,23 @@
+[Unit]
+Description=Our little world
+After=network.target
+
+[Service]
+Type=simple
+User=cpweb
+Group=cpweb
+WorkingDirectory=/opt/cpweb
+Environment=NODE_ENV=production
+Environment=CPWEB_DATA_DIR=/var/lib/cpweb
+EnvironmentFile=-/etc/cpweb.env
+ExecStart=/usr/bin/node /opt/cpweb/server.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cpweb
+
+[Install]
+WantedBy=multi-user.target

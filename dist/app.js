@@ -8,7 +8,7 @@ function readLocalSpace() {
 }
 let data=readLocalSpace();
 let savedData=JSON.parse(JSON.stringify(data));
-let signedIn=false, revision=0, saving=false;
+let signedIn=false, revision=0, saving=false, privatePhotoStorage=false;
 function save(){
   if(signedIn)return saveSharedSpace();
   try{localStorage.setItem(key,JSON.stringify(data));savedData=JSON.parse(JSON.stringify(data));return true}
@@ -78,11 +78,12 @@ function renderUpcomingAnniversary(){
   action.textContent=nearest?'查看纪念日':'添加纪念日';
   action.onclick=()=>{navigate('dates');if(!nearest)openDate()};
 }
+function photoSrc(image){return image.startsWith('photo:')?'/api/photo?id='+encodeURIComponent(image.slice(6)):image}
 function renderMemories(mem){const term=$('#memory-search').value.trim().toLocaleLowerCase();const filtered=mem.filter(m=>`${m.title}\n${m.text}\n${m.date}`.toLocaleLowerCase().includes(term));$('#memory-count').textContent=term?`找到 ${filtered.length} 条回忆`:`共 ${mem.length} 条回忆`;
-$('#memory-list').innerHTML=filtered.length?filtered.map(m=>`<article class="memory-item"><div class="memory-image">${m.image?`<img src="${esc(m.image)}" alt="${esc(m.title)}的照片">`:'✳'}</div><div class="memory-content"><small>${esc(m.date)}</small><h3>${esc(m.title)}</h3><p>${esc(m.text)}</p><div class="item-actions"><button class="edit" data-edit="memory" data-id="${esc(m.id)}">编辑</button><button class="delete" data-delete="memory" data-id="${esc(m.id)}">删除</button></div></div></article>`).join(''):term?'<div class="empty-state">没有找到相关回忆，试试其他关键词。</div>':'<div class="empty-state">每一段故事都有一个开始。<br>点击「记录一刻」，收藏你们的第一份回忆。</div>'}
+$('#memory-list').innerHTML=filtered.length?filtered.map(m=>`<article class="memory-item"><div class="memory-image">${m.image?`<img src="${esc(photoSrc(m.image))}" alt="${esc(m.title)}的照片">`:'✳'}</div><div class="memory-content"><small>${esc(m.date)}</small><h3>${esc(m.title)}</h3><p>${esc(m.text)}</p><div class="item-actions"><button class="edit" data-edit="memory" data-id="${esc(m.id)}">编辑</button><button class="delete" data-delete="memory" data-id="${esc(m.id)}">删除</button></div></div></article>`).join(''):term?'<div class="empty-state">没有找到相关回忆，试试其他关键词。</div>':'<div class="empty-state">每一段故事都有一个开始。<br>点击「记录一刻」，收藏你们的第一份回忆。</div>'}
 function render(){ $('#days').textContent=daysSince(data.start);$('#start-label').textContent=data.start?`从 ${data.start} 开始`:'设置在一起的日子，开始记录';$('#note-preview').textContent=data.note;
 renderUpcomingAnniversary();
-const mem=[...data.memories].sort((a,b)=>b.date.localeCompare(a.date));$('#recent').innerHTML=mem.length?mem.slice(0,3).map(m=>`<article class="recent-item"><strong>${esc(m.title)}</strong><p>${esc(m.date)} · ${esc(m.text.slice(0,28))}</p></article>`).join(''):'<div class="recent-empty">你们的故事，正等着被写下。去时光相册记录第一刻吧。 ♡</div>';
+const mem=[...data.memories].sort((a,b)=>b.date.localeCompare(a.date));$('#recent').innerHTML=mem.length?mem.slice(0,3).map(m=>`<article class="recent-item">${m.image?`<img class="recent-photo" src="${esc(photoSrc(m.image))}" alt="${esc(m.title)}的照片">`:''}<strong>${esc(m.title)}</strong><p>${esc(m.date)} · ${esc(m.text.slice(0,28))}</p></article>`).join(''):'<div class="recent-empty">你们的故事，正等着被写下。去时光相册记录第一刻吧。 ♡</div>';
 renderMemories(mem);
 $('#wish-list').innerHTML=data.wishes.length?data.wishes.map(w=>`<article class="list-item ${w.done?'done':''}"><input class="check" type="checkbox" data-wish="${esc(w.id)}" aria-label="标记${esc(w.title)}完成" ${w.done?'checked':''}><div class="details"><h3>${esc(w.title)}</h3><span class="item-meta">${w.done?'已经一起完成 ♡':'期待和你一起完成'}</span></div><div class="item-actions"><button class="edit" data-edit="wish" data-id="${esc(w.id)}">编辑</button><button class="delete" data-delete="wish" data-id="${esc(w.id)}">删除</button></div></article>`).join(''):'<div class="empty-state">把想和对方一起做的事写下来吧。<br>每个小小心愿，都值得期待。</div>';
 const dates=[...data.dates].sort((a,b)=>daysToDate(a.date)-daysToDate(b.date));$('#date-list').innerHTML=dates.length?dates.map(d=>`<article class="list-item"><div class="date-badge">${esc(d.date.slice(5).replace('-',' / '))}</div><div class="details"><h3>${esc(d.title)}</h3><span class="item-meta">${esc(d.date)} · ${dateUntil(d.date)}</span></div><div class="item-actions"><button class="edit" data-edit="date" data-id="${esc(d.id)}">编辑</button><button class="delete" data-delete="date" data-id="${esc(d.id)}">删除</button></div></article>`).join(''):'<div class="empty-state">把特别的日子记在这里，<br>每一年都能一起庆祝。</div>'}
@@ -111,7 +112,34 @@ $('#backup-open').onclick=()=>{backupDialog.querySelector('.dialog-status').clas
 $('#backup-close').onclick=()=>backupDialog.close();
 $('#pick-backup').onclick=()=>$('#import-data').click();
 backupDialog.addEventListener('click',e=>{if(e.target===backupDialog)backupDialog.close()});
-$('#export-data').onclick=()=>{const blob=new Blob([JSON.stringify({format:'our-little-world',version:1,exportedAt:new Date().toISOString(),data},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`我们的小世界-${new Date().toLocaleDateString('sv-SE')}.json`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('备份已导出，请妥善保管')};
+$('#export-data').onclick=async()=>{
+  const button=$('#export-data');
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const backup=structuredClone(data);
+    for(const memory of backup.memories){
+      if(!memory.image.startsWith('photo:'))continue;
+      const response=await fetch(photoSrc(memory.image),{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw Error('照片暂时无法读取，请稍后再导出备份');
+      const photo=await response.blob();
+      memory.image=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(Error('照片无法读取'));
+        reader.readAsDataURL(photo);
+      });
+    }
+    const blob=new Blob([JSON.stringify({format:'our-little-world',version:1,exportedAt:new Date().toISOString(),data:backup},null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+    link.href=url;link.download=`我们的小世界-${new Date().toLocaleDateString('sv-SE')}.json`;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    toast('备份已导出，请妥善保管');
+  }catch(error){toast(error.message||'备份失败，请稍后重试')}
+  finally{button.disabled=false}
+};
 function validateBackup(backup){
   if(!backup||backup.format!=='our-little-world'||backup.version!==1||!backup.data||typeof backup.data!=='object')throw Error('这不是可识别的小世界备份');
   const d=backup.data, str=(x,n)=>typeof x==='string'&&x.length<=n, date=x=>{if(!str(x,10)||!/^\d{4}-\d{2}-\d{2}$/.test(x))return false;const parsed=new Date(`${x}T00:00:00Z`);return !Number.isNaN(+parsed)&&parsed.toISOString().slice(0,10)===x};
@@ -399,7 +427,7 @@ async function api(path,{method='GET',body,knownRevision}={}){
   const response=await fetch('/api/'+path,{
     method,headers,credentials:'same-origin',cache:'no-store',
     body:body===undefined?undefined:JSON.stringify(body),
-    signal:AbortSignal.timeout(method==='PUT'?60000:12000)
+    signal:AbortSignal.timeout(method==='PUT'||path==='photo'?60000:12000)
   });
   if(response.status===304)return null;
   const result=await response.json().catch(()=>null);
@@ -443,10 +471,22 @@ function mergeSharedSpace(base,edited,latest){
 }
 
 async function saveSharedSpace(){
-  const before=savedData,changed=data;
+  const before=savedData,changed=structuredClone(data);
   saving=true;
   showSyncStatus('saving');
   try{
+    if(privatePhotoStorage){
+      for(const memory of changed.memories){
+        if(!memory.image.startsWith('data:image/'))continue;
+        let image=memory.image;
+        if(!image.startsWith('data:image/jpeg;')){
+          const source=await (await fetch(image)).blob();
+          image=await preparePhoto(source);
+        }
+        const result=await api('photo',{method:'POST',body:{image}});
+        memory.image=result.image;
+      }
+    }
     let updated;
     try{
       updated=await api('space',{method:'PUT',body:{revision,data:changed}});
@@ -519,19 +559,26 @@ async function importToSharedSpace(source){
 
 function showAccess(mode,message=''){
   accessMode=mode;
-  const isApp=mode==='local'||mode==='shared';
-  const isSetup=mode==='setup';
+  const isApp=mode==='shared';
+  const isSetup=mode==='pin-setup';
+  const isLegacy=mode==='legacy-login';
   $('#world-app').hidden=!isApp;
   $('#access-page').hidden=isApp;
-  $('#access-form').hidden=mode!=='login'&&!isSetup;
+  $('#access-form').hidden=mode!=='pin-login'&&!isSetup&&!isLegacy;
+  $('#access-name-row').hidden=!isLegacy;
+  $('#access-name').required=isLegacy;
   $('#confirm-password-row').hidden=!isSetup;
   $('#confirm-password').required=isSetup;
   $('#access-password').autocomplete=isSetup?'new-password':'current-password';
-  $('#access-password').minLength=isSetup?12:0;
-  $('#access-title').textContent=isSetup?'设置共享账号':mode==='login'?'回到我们的小家':'有你的小世界';
-  $('#access-description').textContent=isSetup?'设好后，你们就能用这一个账号登录。密码至少 12 个字符。':mode==='login'?'用你们的共享账号登录。':'';
-  $('#access-submit').textContent=isSetup?'创建账号并登录':'登录';
-  $('#access-back').hidden=!isSetup;
+  $('#access-password').minLength=isLegacy?0:6;
+  $('#access-password').maxLength=isLegacy?128:6;
+  $('#access-password').pattern=isLegacy?'':'[0-9]{6}';
+  $('#access-password').inputMode=isLegacy?'text':'numeric';
+  $('#password-label').textContent=isLegacy?'原账号密码':'6 位数字密码';
+  $('#access-title').textContent=isSetup?'设置小家密码':mode==='pin-login'?'回到我们的小家':isLegacy?'验证原账号':'有你的小世界';
+  $('#access-description').textContent=isSetup?'设置一组 6 位数字，你们都用它进入同一个空间。':mode==='pin-login'?'输入你们的 6 位数字密码。':isLegacy?'先用原来的账号登录，再设置 6 位数字密码。':'';
+  $('#access-submit').textContent=isSetup?'设置密码并进入':'进入小家';
+  $('#access-back').hidden=true;
   $('#access-retry').hidden=mode!=='error';
   $('#access-status').textContent=message;
   $('#shared-account').textContent=mode==='shared'?'退出登录':'启用共享';
@@ -557,7 +604,7 @@ function showLogin(){
   $('#modal-fields').replaceChildren();
   closeRoom();
   render();
-  showAccess('login');
+  showAccess('pin-login');
 }
 
 async function openSharedSpace(){
@@ -572,10 +619,14 @@ async function checkSession(){
   showAccess('loading','正在打开小家…');
   try{
     const session=await api('session');
+    privatePhotoStorage=session.photoStorage==='private';
     if(session.authenticated){await openSharedSpace();return}
     if(session.configured){showLogin();return}
-    if(session.canSetup){showAccess('local');return}
-    showAccess('error','共享账号尚未设置，请先在服务器本机创建。');
+    if(session.canSetup){
+      showAccess(session.legacyAccount&&!session.legacyAuthenticated?'legacy-login':'pin-setup');
+      return;
+    }
+    showAccess('error','请先在服务器本机设置 6 位数字密码。');
   }catch(error){showAccess('error',error.message||'无法连接小家，请稍后重试。')}
 }
 
@@ -584,14 +635,14 @@ function initSharedAccount(){
   $('#sync-now').onclick=()=>refreshSharedSpace({manual:true});
   $('#shared-account').onclick=async()=>{
     if(saving)return;
-    if(!signedIn){showAccess('setup');$('#access-name').focus();return}
+    if(!signedIn){await checkSession();return}
     const button=$('#shared-account');
     button.disabled=true;
     try{await api('logout',{method:'POST',body:{}});showLogin()}
     catch(error){if(error.status===401)showLogin();else toast(error.message||'退出失败，请重试')}
     finally{button.disabled=false}
   };
-  $('#access-back').onclick=()=>{accessForm.reset();showAccess('local')};
+  $('#access-back').onclick=()=>{accessForm.reset();void checkSession()};
   $('#access-retry').onclick=checkSession;
   $('#import-local').onclick=async()=>{
     if(signedIn&&!saving)await importToSharedSpace(readLocalSpace());
@@ -600,19 +651,21 @@ function initSharedAccount(){
     event.preventDefault();
     const submit=$('#access-submit');
     if(submit.disabled)return;
-    const setup=accessMode==='setup';
+    const setup=accessMode==='pin-setup';
+    const legacy=accessMode==='legacy-login';
     const username=$('#access-name').value.trim();
     const password=$('#access-password').value;
     if(setup&&password!==$('#confirm-password').value){$('#access-status').textContent='两次输入的密码不一致';return}
     submit.disabled=true;
     $('#access-back').disabled=true;
-    $('#access-status').textContent=setup?'正在创建小家…':'正在登录…';
+    $('#access-status').textContent=setup?'正在设置密码…':'正在登录…';
     try{
-      await api(setup?'setup':'login',{method:'POST',body:{username,password}});
+      await api(legacy?'login':setup?'pin/setup':'pin/login',{method:'POST',body:legacy?{username,password}:{password}});
       accessForm.reset();
+      if(legacy){showAccess('pin-setup');$('#access-password').focus();return}
       try{await openSharedSpace()}catch{await checkSession()}
     }catch(error){
-      if(setup&&error.status===409){accessForm.reset();showAccess('login',error.message)}
+      if(setup&&error.status===409){accessForm.reset();showAccess('pin-login',error.message)}
       else $('#access-status').textContent=error.message||'暂时无法登录，请稍后重试。';
     }finally{submit.disabled=false;$('#access-back').disabled=false}
   });

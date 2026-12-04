@@ -106,14 +106,22 @@ function createSharedSpace({ directory, publicOrigin }) {
     CREATE TABLE IF NOT EXISTS space (
       id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, body TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS access_pin (
+      id INTEGER PRIMARY KEY CHECK (id = 1), salt TEXT NOT NULL, password_key TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pin_attempts (
+      id INTEGER PRIMARY KEY CHECK (id = 1), attempts INTEGER NOT NULL, until INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO pin_attempts VALUES (1, 0, 0);
   `);
   const accountRow = db.prepare('SELECT username, salt, password_key FROM account WHERE id = 1');
+  const pinRow = db.prepare('SELECT salt, password_key FROM access_pin WHERE id = 1');
   const spaceRow = db.prepare('SELECT revision, body FROM space WHERE id = 1');
   const loginAttempts = new Map();
   const cookieName = publicUrl ? '__Host-cpweb_session' : 'cpweb_session';
 
   function cookie(token, age) {
-    return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${publicUrl ? '; Secure' : ''}`;
+    return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict${age === 0 ? '; Max-Age=0' : ''}${publicUrl ? '; Secure' : ''}`;
   }
 
   function newSession(res, username) {
@@ -154,39 +162,42 @@ function createSharedSpace({ directory, publicOrigin }) {
     return null;
   }
 
+  function isLocalSetup(req, origin) {
+    return !publicUrl && req.socket.remoteAddress === '127.0.0.1' &&
+      (origin === `http://127.0.0.1:${req.socket.localPort}` || origin === `http://localhost:${req.socket.localPort}`);
+  }
+
+  function reservePinAttempt() {
+    const now = Date.now();
+    const result = db.prepare(`
+      UPDATE pin_attempts
+      SET attempts = CASE WHEN until <= ? THEN 1 ELSE attempts + 1 END,
+          until = CASE WHEN until <= ? THEN ? ELSE until END
+      WHERE id = 1 AND (until <= ? OR attempts < 5)
+    `).run(now, now, now + loginWindow, now);
+    if (!result.changes) throw problem(429, '尝试次数过多，请 15 分钟后再试');
+  }
+
   async function route(req, res, pathname, origin) {
     const { method } = req;
     if (method !== 'GET' && req.headers.origin !== origin) throw problem(403, '请从小家页面提交');
 
     const account = accountRow.get();
+    const pin = pinRow.get();
     const tokenHash = session(req);
     if (method === 'GET' && pathname === '/api/session') {
       return respond(res, 200, {
-        configured: !!account,
-        canSetup: !publicUrl && !account,
-        authenticated: !!(account && tokenHash),
-        username: tokenHash ? account?.username : undefined
+        configured: !!pin,
+        legacyAccount: !!account && !pin,
+        canSetup: !pin && isLocalSetup(req, origin),
+        authenticated: !!(pin && tokenHash),
+        legacyAuthenticated: !!(account && !pin && tokenHash)
       });
     }
 
-    if (method === 'POST' && pathname === '/api/setup') {
-      if (publicUrl || req.socket.remoteAddress !== '127.0.0.1') throw problem(403, '请在服务器本机设置共享账号');
-      if (account) throw problem(409, '共享账号已经设置，请登录');
-      const client = rateLimitLogin(req);
-      const { username, password } = await readJson(req, 2048);
-      const name = typeof username === 'string' ? username.trim() : '';
-      if (!name || name.length > 40 || !validText(password, 128) || password.length < 12) {
-        throw problem(400, '请输入 1–40 个字符的账号名，密码至少 12 个字符');
-      }
-      const salt = randomBytes(16).toString('hex');
-      const passwordKey = (await deriveKey(password, salt, 64)).toString('hex');
-      const result = db.prepare('INSERT OR IGNORE INTO account VALUES (1, ?, ?, ?)').run(name, salt, passwordKey);
-      if (!result.changes) throw problem(409, '共享账号已经设置，请登录');
-      loginAttempts.delete(client);
-      return newSession(res, name);
-    }
-
     if (method === 'POST' && pathname === '/api/login') {
+      if (pin) throw problem(403, '请使用 6 位数字密码');
+      if (!isLocalSetup(req, origin)) throw problem(403, '请在服务器本机验证原账号并设置密码');
       if (!account) throw problem(400, '共享账号尚未设置');
       const client = rateLimitLogin(req);
       const { username, password } = await readJson(req, 2048);
@@ -195,11 +206,40 @@ function createSharedSpace({ directory, publicOrigin }) {
       if (!timingSafeEqual(actualKey, Buffer.from(account.password_key, 'hex')) || username.trim() !== account.username) {
         throw problem(401, '账号名或密码不正确');
       }
+      if (pinRow.get()) throw problem(403, '请使用 6 位数字密码');
       loginAttempts.delete(client);
       return newSession(res, account.username);
     }
 
-    if (!account || !tokenHash) throw problem(401, '请登录共享账号');
+    if (method === 'POST' && pathname === '/api/pin/setup') {
+      if (!isLocalSetup(req, origin)) throw problem(403, '请在服务器本机设置密码');
+      if (pin) throw problem(409, '密码已设置，请直接登录');
+      if (account && !tokenHash) throw problem(401, '请先登录原来的账号');
+      const { password } = await readJson(req, 2048);
+      if (typeof password !== 'string' || !/^\d{6}$/.test(password)) throw problem(400, '请输入 6 位数字密码');
+      const salt = randomBytes(16).toString('hex');
+      const passwordKey = (await deriveKey(password, salt, 64)).toString('hex');
+      if (account && !session(req)) throw problem(401, '请先登录原来的账号');
+      const result = db.prepare('INSERT OR IGNORE INTO access_pin VALUES (1, ?, ?)').run(salt, passwordKey);
+      if (!result.changes) throw problem(409, '密码已设置，请直接登录');
+      db.prepare('DELETE FROM sessions').run();
+      return newSession(res);
+    }
+
+    if (method === 'POST' && pathname === '/api/pin/login') {
+      if (!pin) throw problem(400, '密码尚未设置');
+      const { password } = await readJson(req, 2048);
+      if (typeof password !== 'string' || !/^\d{6}$/.test(password)) throw problem(400, '请输入 6 位数字密码');
+      reservePinAttempt();
+      const actualKey = await deriveKey(password, pin.salt, 64);
+      if (!timingSafeEqual(actualKey, Buffer.from(pin.password_key, 'hex'))) {
+        throw problem(401, '数字密码不正确');
+      }
+      db.prepare('UPDATE pin_attempts SET attempts = 0, until = 0 WHERE id = 1').run();
+      return newSession(res);
+    }
+
+    if (!pin || !tokenHash) throw problem(401, '请输入密码');
 
     if (method === 'POST' && pathname === '/api/logout') {
       db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);

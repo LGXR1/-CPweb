@@ -60,7 +60,7 @@ async function page(debugURL) {
   return { call, js, errors, close: () => socket.close() };
 }
 
-const click = (tab, selector) => tab.js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+const click = (tab, selector) => tab.js(`(() => {const element=document.querySelector(${JSON.stringify(selector)}); if(!element)throw Error('Missing control: '+${JSON.stringify(selector)}); element.click()})()`);
 const activePage = tab => tab.js("document.querySelector('.page.active').id");
 const fill = (tab, selector, value) => tab.js(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
@@ -105,9 +105,14 @@ async function main() {
     const host = await page(debugURL);
     tabs.push(host);
     await host.call('Page.navigate', { url: origin });
+    await until(() => host.js("!document.querySelector('#access-form')?.hidden"), 'password setup');
+    const password = '048123';
+    await fill(host, '#access-password', password);
+    await fill(host, '#confirm-password', password);
+    await click(host, '#access-submit');
     await until(() => host.js("document.querySelector('#world-app')?.hidden === false"), 'homepage');
     assert.equal(await activePage(host), 'home');
-    assert.equal(await host.js("document.querySelector('#sync-label').textContent"), '本机模式');
+    assert.equal(await host.js("document.querySelector('#sync-label').textContent"), '共享小家已同步');
     await click(host, '#quick-memory');
     await fill(host, '[name=title]', '   ');
     await fill(host, '[name=text]', '黄昏散步');
@@ -125,6 +130,7 @@ async function main() {
     })()`);
     await click(host, '#modal [type=submit]');
     await until(() => host.js("document.querySelector('#memory-list').textContent.includes('一起看海')"), 'saved memory');
+    assert.equal(await host.js("document.querySelector('#recent img')?.complete && document.querySelector('#recent img').naturalWidth > 0"), true, 'recent memory displays its photo');
     await click(host, '[data-page=memories]');
     await fill(host, '#memory-search', '黄昏');
     assert.match(await host.js("document.querySelector('#memory-count').textContent"), /1/);
@@ -137,8 +143,9 @@ async function main() {
     await click(host, '#add-wish');
     await fill(host, '[name=title]', '一起做饭');
     await click(host, '#modal [type=submit]');
+    await until(() => host.js("!!document.querySelector('[data-wish]')"), 'shared wish saved');
     await click(host, '[data-wish]');
-    assert.equal(await host.js("document.querySelector('[data-wish]').checked"), true);
+    await until(() => host.js("document.querySelector('[data-wish]').checked && !saving"), 'wish completion saved');
     await click(host, '[data-page=dates]');
     await click(host, '#add-date');
     await fill(host, '[name=title]', '第一次见面');
@@ -224,23 +231,22 @@ async function main() {
     console.log('浏览器通过：双标签页影院、本地播放、双向播放与暂停、进度同步、模拟语音流和断开后释放麦克风');
     await host.call('Page.bringToFront');
     assert.equal((await request(origin + '/api/space')).status, 401);
-    await click(host, '#shared-account');
-    await fill(host, '#access-name', '我们的小家');
-    const password = require('node:crypto').randomBytes(20).toString('hex');
-    await fill(host, '#access-password', password);
-    await fill(host, '#confirm-password', password);
-    await click(host, '#access-submit');
     const isShared = tab => tab.js("!document.querySelector('#world-app').hidden && document.querySelector('#shared-account').textContent==='退出登录'");
-    await until(() => isShared(host), 'set up shared account');
+    await until(() => isShared(host), 'shared space');
+    await host.js(`(() => {
+      const local = structuredClone(data);
+      local.wishes.push({id:'local-import',title:'一起看星星',done:false});
+      localStorage.setItem('little-world-v1', JSON.stringify(local));
+    })()`);
     await click(host, '#backup-open');
     await host.js("window.confirm = () => true");
     await click(host, '#import-local');
     await until(() => host.js("!document.querySelector('#backup-dialog').open"), 'import local history');
 
-    const secondLogin = await request(origin + '/api/login', {
+    const secondLogin = await request(origin + '/api/pin/login', {
       method: 'POST',
       headers: { Origin: origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: '我们的小家', password })
+      body: JSON.stringify({ password })
     });
     assert.equal(secondLogin.status, 200);
     const cookie = secondLogin.headers.get('set-cookie').split(';')[0];
@@ -253,6 +259,7 @@ async function main() {
     assert.equal(imported.data.memories[0].text, '海边散步');
     assert.match(imported.data.memories[0].image, /^data:image\/jpeg;base64,/);
     assert.equal(imported.data.wishes[0].done, true);
+    assert.ok(imported.data.wishes.some(wish => wish.title === '一起看星星'));
     assert.equal(imported.data.dates[0].title, '第一次见面');
     const secondSave = body => request(origin + '/api/space', {
       method: 'PUT',
@@ -290,7 +297,6 @@ async function main() {
     await click(host, '#shared-account');
     await until(() => host.js("!document.querySelector('#access-form').hidden"), 'logged out');
     assert.equal((await getShared()).revision, combined.revision + 1);
-    await fill(host, '#access-name', '我们的小家');
     await fill(host, '#access-password', password);
     await click(host, '#access-submit');
     await until(() => isShared(host), 'log in to shared account');
@@ -307,7 +313,7 @@ async function main() {
     assert.equal(await host.js("document.querySelector('#next-date-title').textContent"), '同步后的纪念日');
     await host.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await until(() => host.js("document.querySelector('#sync-status').dataset.state==='ready'"), 'sync status after reconnect');
-    console.log('共享通过：创建共用账号、本机记录导入、独立会话读写、并行编辑、未登录保护、退出和重新登录');
+    console.log('共享通过：设置六位密码、本机记录导入、独立会话读写、并行编辑、未登录保护、退出和重新登录');
     console.log('首页与同步状态通过：快速新增回忆、下一次纪念日、手动同步、断网与重新连接');
     assert.deepEqual(host.errors, []);
     assert.deepEqual(guest.errors, []);

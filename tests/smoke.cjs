@@ -5,7 +5,7 @@ const source = fs.readFileSync('dist/app.js', 'utf8');
 const elements = new Map();
 function element(selector) {
   if (!elements.has(selector)) elements.set(selector, {
-    textContent:'', innerHTML:'', value:'', hidden:false, style:{}, disabled:false,
+    textContent:'', innerHTML:'', value:'', hidden:false, style:{}, dataset:{}, disabled:false,
     readyState:1, currentTime:8, duration:100, paused:true,
     classList:{add(){},remove(){},toggle(){}}, addEventListener(){},
     querySelector(selector){return element(selector)}, scrollTo(){}, close(){}, showModal(){},
@@ -18,7 +18,7 @@ const context = vm.createContext({
   document:{querySelector(selector){return selector==='dialog[open]'?null:element(selector)},querySelectorAll(){return []},addEventListener(){},createElement(){return element('created')},body:{append(){}}},
   window:{scrollTo(){},addEventListener(){}}, history:{replaceState(){}}, location:{hash:''},
   localStorage:{getItem(){return stored},setItem(k,v){if(fail)throw Error('quota');stored=v}},
-  console, URL, Blob, Intl, Date, JSON, Number, Math, String, Object, Array, Error,
+  console, URL, Blob, Intl, Date, JSON, Number, Math, String, Object, Array, Error, structuredClone,
   setTimeout(){return 0},clearTimeout(){},setInterval(){},crypto:require('node:crypto').webcrypto,
 });
 vm.runInContext(source,context);
@@ -78,5 +78,27 @@ context.formData={get(name){return {title:'海边新标题',date:'2024-01-02',te
   context.formData={get(name){return {title:'新日期',date:'2025-02-02'}[name]}};
   assert.equal(run('onSubmit(formData)'),true);
   assert.equal(run('data.dates[0].date'),'2025-02-02');
+  context.cloudCalls=[];
+  run(`
+    signedIn=true;
+    privatePhotoStorage=true;
+    revision=0;
+    data=emptySpace();
+    savedData=structuredClone(data);
+    data.memories.push({id:'c',title:'云照片',date:'2026-01-01',text:'共享',image:'data:image/jpeg;base64,/9j/2Q=='});
+    api=async (path,options)=>{
+      cloudCalls.push(path);
+      if(path==='photo')return {image:'photo:'+'a'.repeat(64)};
+      return {revision:options.body.revision+1,data:options.body.data};
+    };
+  `);
+  assert.equal(await run('saveSharedSpace()'),true);
+  assert.deepEqual(context.cloudCalls,['photo','space']);
+  assert.equal(run('data.memories[0].image'),'photo:'+'a'.repeat(64));
+  assert.match(run('photoSrc(data.memories[0].image)'),/^\/api\/photo\?id=/);
+  context.cloudCalls.length=0;
+  run("data.note='更新便签'");
+  assert.equal(await run('saveSharedSpace()'),true);
+  assert.deepEqual(context.cloudCalls,['space']);
   console.log('通过：备份校验、保存回滚、影院状态请求、纪念日、相册搜索与编辑');
 })().catch(err=>{console.error(err);process.exitCode=1});
